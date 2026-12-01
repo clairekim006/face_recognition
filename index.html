@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0e1412">
+<title>Door Greeter</title>
+<style>
+:root{--bg:#0e1412;--panel:#17201c;--line:#2b3631;--ink:#eef3f0;--mute:#9db0a7;--ok:#3ddc97;--no:#ff5a5f;--acc:#f5c451}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;flex-wrap:wrap}
+h1{font-size:20px;margin:0}
+h2{font-size:17px;margin:0 0 8px}
+.tabs{display:flex;gap:6px}
+button{font:inherit;font-size:16px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.primary{background:var(--ok);color:#06140e;border-color:transparent;font-weight:700}
+button.danger{color:var(--no)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.stage{position:relative;width:calc(100% - 32px);max-width:520px;margin:0 auto;border-radius:20px;overflow:hidden;background:#000;aspect-ratio:3/4}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}
+.stage .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute)}
+.msg{width:calc(100% - 32px);max-width:520px;margin:14px auto 0;min-height:84px;display:grid;place-items:center;text-align:center;font-size:clamp(26px,7vw,40px);font-weight:800;line-height:1.1;border-radius:18px;padding:12px;background:var(--panel);transition:background .3s}
+.msg.ok{background:var(--ok);color:#06140e}.msg.no{background:var(--no);color:#fff}
+.wrap{max-width:560px;margin:0 auto;padding:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+label{display:block;font-size:14px;color:var(--mute);margin:12px 0 4px}
+input[type=text],select{width:100%;font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--ok)}
+.hint{font-size:14px;color:var(--mute);margin:6px 0 0}
+.bar{height:10px;border-radius:6px;background:var(--bg);overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .2s}
+.status{font-size:14px;color:var(--mute);text-align:center;margin:10px 16px 0}
+.door .setup-only,.setup .door-only{display:none}
+.indoor header{display:none}
+@media (prefers-reduced-motion:reduce){.msg,.bar i{transition:none}}
+</style>
+</head>
+<body class="door">
+<header>
+  <h1>Door Greeter</h1>
+  <div class="tabs" role="tablist">
+    <button id="tabDoor" aria-pressed="true">Door</button>
+    <button id="tabSetup" aria-pressed="false">Setup</button>
+  </div>
+</header>
+
+<div class="stage" id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div class="empty" id="empty">Loading face recognition…</div>
+</div>
+<p class="status" id="status">Loading models…</p>
+
+<!-- DOOR VIEW -->
+<div class="door-only">
+  <div class="msg" id="msg">Not watching</div>
+  <div class="wrap">
+    <div class="row" style="justify-content:center">
+      <button class="primary" id="startDoor" disabled>Start door mode</button>
+      <button id="stopDoor" disabled>Stop</button>
+    </div>
+    <p class="hint" style="text-align:center" id="doorHint">Train your face in Setup first.</p>
+  </div>
+</div>
+
+<!-- SETUP VIEW -->
+<div class="setup-only wrap">
+  <div class="card">
+    <h2>1. Train your face</h2>
+    <p class="hint">Look at the camera from about where you'll stand at the door. While it captures, slowly turn your head a little left and right, and tilt it up and down. For better results, train again later in different lighting, or with and without glasses.</p>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="train" disabled>Capture 20 samples</button>
+      <button class="danger" id="clearFace">Clear face data</button>
+    </div>
+    <div class="bar"><i id="trainBar"></i></div>
+    <p class="hint" id="trainInfo">No samples yet.</p>
+  </div>
+
+  <div class="card">
+    <h2>2. What it says</h2>
+    <label for="name">Your name</label>
+    <input type="text" id="name">
+    <label for="welcome">Welcome message ({name} is replaced by your name)</label>
+    <input type="text" id="welcome">
+    <label for="denied">Message for anyone else</label>
+    <input type="text" id="denied">
+    <label for="voice">Voice</label>
+    <select id="voice"></select>
+    <label for="rate">Speaking speed: <span id="rateV"></span></label>
+    <input type="range" id="rate" min="0.6" max="1.4" step="0.05">
+    <div class="row" style="margin-top:12px">
+      <button id="testWelcome">Test welcome</button>
+      <button id="testDenied">Test denied</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Tuning</h2>
+    <label for="thresh">Match strictness: <span id="threshV"></span></label>
+    <input type="range" id="thresh" min="0.35" max="0.65" step="0.01">
+    <p class="hint">Move left (stricter) if strangers get welcomed. Move right (looser) if you get denied.</p>
+    <label for="minSize">How close someone must be: face is at least <span id="minSizeV"></span>% of frame width</label>
+    <input type="range" id="minSize" min="8" max="50" step="1">
+    <label for="repeat">Don't repeat a greeting for <span id="repeatV"></span> seconds</label>
+    <input type="range" id="repeat" min="5" max="120" step="5">
+  </div>
+
+  <div class="card">
+    <h2>Backup</h2>
+    <p class="hint">Your face data stays in this browser on this phone. Export it to move it to another device.</p>
+    <div class="row" style="margin-top:12px">
+      <button id="exportBtn">Export</button>
+      <button id="importBtn">Import</button>
+      <input type="file" id="importFile" accept="application/json,.json" hidden>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/dist/face-api.js"></script>
+<script>
+{
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/model/';
+const KEY = 'doorGreeter.v1';
+const $ = id => document.getElementById(id);
+const video = $('video'), overlay = $('overlay'), ctx = overlay.getContext('2d');
+
+// ---------- state ----------
+const defaults = { name:'Claire', welcome:'Welcome home, {name}.', denied:'Access denied.', voice:'', rate:1, thresh:0.5, minSize:18, repeat:20 };
+let S = { ...defaults }, faces = [];
+try { const d = JSON.parse(localStorage.getItem(KEY) || '{}'); S = { ...defaults, ...(d.settings||{}) }; faces = d.faces || []; } catch(e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings:S, faces })); } catch(e) {} };
+
+let modelsReady = false, camOn = false, doorOn = false, training = false, busy = false;
+let lastResult = 'none', streak = 0, lastFaceAt = 0, spokenKind = null, spokenAt = 0, wakeLock = null;
+
+const status = t => $('status').textContent = t;
+
+// ---------- tabs ----------
+function view(v){
+  document.body.classList.toggle('door', v==='door');
+  document.body.classList.toggle('setup', v==='setup');
+  $('tabDoor').setAttribute('aria-pressed', v==='door');
+  $('tabSetup').setAttribute('aria-pressed', v==='setup');
+}
+$('tabDoor').onclick = () => view('door');
+$('tabSetup').onclick = () => view('setup');
+
+// ---------- settings UI ----------
+const fields = ['name','welcome','denied','rate','thresh','minSize','repeat'];
+function paintSettings(){
+  fields.forEach(f => $(f).value = S[f]);
+  $('rateV').textContent = (+S.rate).toFixed(2) + '×';
+  $('threshV').textContent = (+S.thresh).toFixed(2);
+  $('minSizeV').textContent = S.minSize;
+  $('repeatV').textContent = S.repeat;
+}
+fields.forEach(f => $(f).addEventListener('input', e => {
+  S[f] = e.target.type === 'range' ? +e.target.value : e.target.value;
+  paintSettings(); save();
+}));
+paintSettings();
+
+// ---------- speech ----------
+let voices = [];
+function loadVoices(){
+  voices = (window.speechSynthesis ? speechSynthesis.getVoices() : []);
+  const sel = $('voice');
+  sel.innerHTML = '';
+  const def = document.createElement('option'); def.value = ''; def.textContent = 'Default voice'; sel.appendChild(def);
+  voices.forEach(v => { const o = document.createElement('option'); o.value = v.name; o.textContent = v.name + ' (' + v.lang + ')'; sel.appendChild(o); });
+  sel.value = S.voice;
+}
+if (window.speechSynthesis) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+$('voice').onchange = e => { S.voice = e.target.value; save(); };
+
+function say(text, vol=1){
+  if (!window.speechSynthesis) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = voices.find(v => v.name === S.voice); if (v) u.voice = v;
+    u.rate = +S.rate; u.volume = vol;
+    speechSynthesis.speak(u);
+  } catch(e) {}
+}
+const welcomeText = () => S.welcome.replaceAll('{name}', S.name);
+function show(kind, text){
+  const m = $('msg'); m.className = 'msg' + (kind==='known' ? ' ok' : kind==='unknown' ? ' no' : '');
+  m.textContent = text;
+}
+$('testWelcome').onclick = () => say(welcomeText());
+$('testDenied').onclick = () => say(S.denied);
+
+// ---------- training data ----------
+function paintTrain(){
+  $('trainInfo').textContent = faces.length ? faces.length + ' samples of ' + S.name + "'s face saved." : 'No samples yet.';
+  const can = modelsReady && camOn && faces.length > 0;
+  $('startDoor').disabled = !can || doorOn;
+  $('doorHint').textContent = faces.length ? 'Prop the phone up so it faces the door, then tap Start.' : 'Train your face in Setup first.';
+  $('train').disabled = !(modelsReady && camOn) || training;
+}
+$('clearFace').onclick = () => {
+  if ($('clearFace').dataset.confirm) { faces = []; save(); paintTrain(); $('clearFace').textContent = 'Clear face data'; delete $('clearFace').dataset.confirm; }
+  else { $('clearFace').dataset.confirm = 1; $('clearFace').textContent = 'Tap again to confirm'; setTimeout(() => { delete $('clearFace').dataset.confirm; $('clearFace').textContent = 'Clear face data'; }, 3000); }
+};
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+$('train').onclick = async () => {
+  training = true; paintTrain();
+  const target = 20; let got = 0, tries = 0;
+  while (got < target && tries < 150) {
+    tries++;
+    while (busy) await sleep(30);
+    try {
+      const r = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize:416, scoreThreshold:0.6 })).withFaceLandmarks().withFaceDescriptors();
+      if (r.length === 1) { faces.push(Array.from(r[0].descriptor)); got++; draw(r.map(x => ({ box:x.detection.box, color:'#f5c451', label:'Sample ' + got }))); $('trainInfo').textContent = 'Captured ' + got + ' of ' + target + '. Keep turning your head slowly.'; }
+      else $('trainInfo').textContent = r.length ? 'Only one face should be in view.' : 'No face found. Move closer, or face the camera.';
+    } catch(e) { console.error(e); }
+    $('trainBar').style.width = (got / target * 100) + '%';
+    await sleep(250);
+  }
+  save(); training = false; paintTrain();
+  setTimeout(() => $('trainBar').style.width = '0', 1500);
+};
+
+// ---------- backup ----------
+$('exportBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify({ settings:S, faces })], { type:'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'door-greeter-backup.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$('importBtn').onclick = () => $('importFile').click();
+$('importFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const d = JSON.parse(await f.text()); if (Array.isArray(d.faces)) faces = d.faces; if (d.settings) S = { ...defaults, ...d.settings }; save(); paintSettings(); loadVoices(); paintTrain(); status('Backup imported.'); }
+  catch(err) { status('That file is not a valid backup.'); }
+  e.target.value = '';
+};
+
+// ---------- camera ----------
+async function startCamera(){
+  if (!window.isSecureContext || !navigator.mediaDevices) { $('empty').textContent = 'The camera only works when this page is opened over https://. See the setup notes.'; return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ ideal:640 }, height:{ ideal:480 } }, audio:false });
+    video.srcObject = stream; await video.play();
+    $('stage').style.aspectRatio = video.videoWidth + '/' + video.videoHeight;
+    overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+    camOn = true; $('empty').hidden = true; status('Camera on.'); paintTrain(); loop();
+  } catch(e) {
+    $('empty').innerHTML = '';
+    const p = document.createElement('p'); p.textContent = 'Camera blocked or unavailable. Allow camera access for this site, then tap Retry.';
+    const b = document.createElement('button'); b.textContent = 'Retry'; b.onclick = startCamera;
+    $('empty').append(p, b);
+  }
+}
+
+// ---------- recognition ----------
+function bestDistance(desc){
+  let best = Infinity;
+  for (const f of faces) { const d = faceapi.euclideanDistance(desc, f); if (d < best) best = d; }
+  return best;
+}
+function draw(items){
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  ctx.lineWidth = 4; ctx.font = 'bold 20px system-ui';
+  for (const it of items) {
+    const b = it.box; ctx.strokeStyle = it.color; ctx.strokeRect(b.x, b.y, b.width, b.height);
+    // canvas is mirrored with the video, so un-mirror text
+    ctx.save(); ctx.scale(-1, 1); ctx.fillStyle = it.color;
+    ctx.fillText(it.label, -(b.x + b.width), Math.max(20, b.y - 8)); ctx.restore();
+  }
+}
+
+async function loop(){
+  if (!training && !busy && video.readyState >= 2) {
+    busy = true;
+    try {
+      const res = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize:320, scoreThreshold:0.5 })).withFaceLandmarks().withFaceDescriptors();
+      handle(res);
+    } catch(e) { console.error(e); }
+    busy = false;
+  }
+  setTimeout(loop, 200);
+}
+
+function handle(res){
+  const W = video.videoWidth, now = Date.now();
+  let anyKnown = false, anyNear = false;
+  const items = res.map(r => {
+    const box = r.detection.box, near = box.width / W * 100 >= S.minSize;
+    const dist = faces.length ? bestDistance(r.descriptor) : Infinity;
+    const known = dist < S.thresh;
+    if (near) { anyNear = true; if (known) anyKnown = true; }
+    const label = (known ? S.name : 'Unknown') + (isFinite(dist) ? ' ' + dist.toFixed(2) : '') + (near ? '' : ' (far)');
+    return { box, color: known ? '#3ddc97' : near ? '#ff5a5f' : '#9db0a7', label };
+  });
+  if (!training) draw(items);
+  if (!doorOn) return;
+
+  const result = !anyNear ? 'none' : anyKnown ? 'known' : 'unknown';
+  streak = result === lastResult ? streak + 1 : 1; lastResult = result;
+
+  if (result === 'none') {
+    if (now - lastFaceAt > 3000 && spokenKind) { spokenKind = null; show('', 'Watching…'); }
+    return;
+  }
+  lastFaceAt = now;
+  const need = result === 'known' ? 2 : 5;   // be slower to deny than to welcome
+  if (streak < need) return;
+  if (result === 'unknown' && spokenKind === 'known') return;   // Claire turned her head, don't deny her
+  if (result === spokenKind && now - spokenAt < S.repeat * 1000) return;
+
+  const text = result === 'known' ? welcomeText() : S.denied;
+  say(text); show(result, text); spokenKind = result; spokenAt = now;
+}
+
+// ---------- door mode ----------
+async function keepAwake(){
+  try { if ('wakeLock' in navigator && doorOn) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+$('startDoor').onclick = () => {
+  say(' ', 0);            // unlocks speech on iPhone (must happen on a tap)
+  doorOn = true; spokenKind = null; streak = 0; show('', 'Watching…');
+  $('stopDoor').disabled = false; paintTrain(); keepAwake();
+  status('Door mode on. Keep this page open.');
+};
+$('stopDoor').onclick = () => {
+  doorOn = false; show('', 'Not watching'); $('stopDoor').disabled = true; paintTrain();
+  try { wakeLock && wakeLock.release(); } catch(e) {}
+  status('Door mode off.');
+};
+
+// ---------- boot ----------
+(async () => {
+  view(faces.length ? 'door' : 'setup');
+  paintTrain();
+  if (!window.faceapi) { $('empty').textContent = 'Could not load the face recognition library. Check your internet connection and reload.'; status(''); return; }
+  try {
+    status('Loading face recognition models (about 7 MB, first time only)…');
+    await faceapi.tf.ready();
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+    ]);
+    modelsReady = true; status('Models ready. Starting camera…');
+    $('empty').textContent = 'Starting camera…';
+    await startCamera();
+  } catch(e) {
+    console.error(e); $('empty').textContent = 'Could not load the models. Check your internet connection and reload.'; status('');
+  }
+})();
+}
+</script>
+</body>
+</html>
